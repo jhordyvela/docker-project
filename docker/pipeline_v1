@@ -1,0 +1,78 @@
+pipeline {
+    agent any
+
+    options {
+        timestamps()
+    }
+
+    environment {
+        PROJECT_NAME = 'minimarket-ecommerce'
+        COMPOSE_FILE = 'docker/docker-compose.yml'
+        GC_BUCKET = 'test-bucket' // Variable necesaria para que el backend arranque
+    }
+
+    stages {
+        // 1️⃣ Checkout del repositorio
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        // 2️⃣ Docker build del backend
+        stage('Docker build') {
+            steps {
+                sh "docker compose -p ${PROJECT_NAME} -f ${COMPOSE_FILE} build backend"
+            }
+        }
+
+        // 3️⃣ Clean deploy (elimina contenedores viejos y volúmenes)
+        stage('Clean deploy') {
+            steps {
+                sh "docker compose -p ${PROJECT_NAME} -f ${COMPOSE_FILE} down -v --remove-orphans || true"
+            }
+        }
+
+        // 4️⃣ Levantar contenedores
+        stage('Docker deploy') {
+            steps {
+                sh "docker compose -p ${PROJECT_NAME} -f ${COMPOSE_FILE} up -d db backend"
+            }
+        }
+
+        // 5️⃣ Smoke test: verificar que los contenedores estén arriba
+        stage('Smoke test') {
+            steps {
+                sh "docker compose -p ${PROJECT_NAME} -f ${COMPOSE_FILE} ps"
+            }
+        }
+
+        // 6️⃣ Ejecutar tests unitarios con Jest y generar cobertura usando contenedor en ejecución
+        stage('Unit Tests with Coverage') {
+            steps {
+                sh "docker compose -p ${PROJECT_NAME} -f ${COMPOSE_FILE} exec -T backend sh -c 'npm install && npm run test:coverage'"
+            }
+        }
+
+        // 7️⃣ Análisis de SonarQube usando cobertura Jest en contenedor en ejecución
+        stage('SonarQube Analysis') {
+            steps {
+                withSonarQubeEnv('My SonarQube Server') { // Nombre configurado en Jenkins
+                    sh "docker compose -p ${PROJECT_NAME} -f ${COMPOSE_FILE} exec -T -e SONAR_HOST_URL -e SONAR_AUTH_TOKEN -e SONAR_TOKEN backend npx sonar-scanner"
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            echo 'Pipeline finalizado'
+        }
+        success {
+            echo 'Despliegue completado correctamente'
+        }
+        failure {
+            echo 'El pipeline falló'
+        }
+    }
+}
